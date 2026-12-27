@@ -1,0 +1,61 @@
+name: ASEP Flutter
+run-name: ASEP ${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      asset_url:
+        required: true
+        type: string
+      build_type:
+        required: true
+        type: string
+      job_id:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+          cache: true
+      - name: Download project
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_URL: ${{ inputs.asset_url }}
+        run: |
+          python3 - <<'PYCODE'
+          import os, re
+          from urllib.parse import urlparse
+          u = urlparse(os.environ['ASSET_URL'])
+          expected = '/repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases/assets/'
+          assert u.scheme == 'https' and u.netloc == 'api.github.com' and u.path.startswith(expected) and re.fullmatch(r'[0-9]+', u.path[len(expected):]), 'Asset URL tidak valid'
+          PYCODE
+          curl --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "$ASSET_URL" -o input.zip
+      - name: Extract Flutter project
+        run: python3 .github/scripts/prepare.py flutter
+      - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          flutter pub get
+          flutter build apk --"$BUILD_TYPE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.job_id }}
+          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 1
